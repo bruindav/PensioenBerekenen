@@ -1,4 +1,6 @@
 // PENSIOEN PLANNER - src/App.jsx
+// fix-20: Prognose toont per persoon wanneer die stopt met werken (lijn in tijdlijn en grafiek) en waarschuwt
+//         voor pensioenen die ingaan terwijl iemand nog werkt; per pensioen "laat ingaan bij stoppen" (p.ingangBijStoppen)
 // fix-19: banksparen/koopsom: uitkering kan ingaan "zodra [persoon] stopt met werken" (volgt de stopleeftijd in
 //         Prognose en Simulatie); rente met decimalen (2,2%) invoerbaar (step="any")
 // fix-18: spaargeld en woning: eigen aantal jaren instelbaar (bijv. € 10.000/jr, 10 jaar, vanaf 68)
@@ -57,7 +59,7 @@ import { HelpPagina, PrivacyPagina, DisclaimerPagina } from "./InfoPaginas.jsx";
 import { maakDemoData } from "./DemoData.js";
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, ReferenceLine } from "recharts";
 
-const FIX_NR = "fix-19";
+const FIX_NR = "fix-20";
 
 // ─── IndexedDB ────────────────────────────────────────────────────────────────
 const DB_NAME = "pensioenPlanner";
@@ -263,6 +265,9 @@ function opbouwBijStoppen(p, persoon) {
 
 function ingangLeeftijd(p, persoon) {
   if (p.totLeeftijd != null) return p.startLeeftijd;                    // tijdelijke uitkering: niet verschuiven
+  const maxIngang = (persoon.aowStartLeeftijd ?? 67.25) + MAX_UITSTEL;
+  // fix-20: dit ene pensioen gaat in zodra de eigenaar stopt met werken (gaat vóór de keuze per persoon)
+  if (p.ingangBijStoppen) return Math.min(maxIngang, Math.max(MIN_INGANG, persoon.pensioenLeeftijd ?? p.startLeeftijd));
   const modus = persoon.ingangModus ?? "standaard";
   const i = modus === "stoppen" ? persoon.pensioenLeeftijd
           : modus === "eigen"   ? (persoon.ingangLeeftijd ?? p.startLeeftijd)
@@ -701,7 +706,7 @@ export default function PensioenApp() {
       const hash = data.items.map(x => `${x.naam}:${x.eigenaar}:${x.bedragJr}`).join("|");
       if (hash !== vorigeHash) {
         const leeftijdsLabels = personenGesorteerd.map(p => `${p.naam.split(" ")[0]} ${lftLabel(lftMaanden(p, abs))}`).join(" · ");
-        momenten.push({ jaar: Math.floor(abs / 12), datumLabel: absNaarLabel(abs), leeftijdsLabels, data });
+        momenten.push({ abs, jaar: Math.floor(abs / 12), datumLabel: absNaarLabel(abs), leeftijdsLabels, data });   // fix-20: abs
         vorigeHash = hash;
       }
     }
@@ -711,6 +716,7 @@ export default function PensioenApp() {
   // ─── Chartdata: jaartotalen = som van 12 maanden ─────────────────────────────
   const pensioenmomenten = useMemo(() => personenGesorteerd.map((p, pi) => ({
     jaar: Math.floor((gebAbs(p) + maandenVan(p.pensioenLeeftijd)) / 12), naam: p.naam.split(" ")[0], kleur: KLEUREN[pi % KLEUREN.length],
+    abs: gebAbs(p) + maandenVan(p.pensioenLeeftijd), persoon: p, pi,                       // fix-20
   })), [personenGesorteerd]);
 
   const chartData = useMemo(() => {
@@ -1061,11 +1067,16 @@ export default function PensioenApp() {
             <div>
               {/* fix-7: stopleeftijd per persoon met schuifregelaar */}
               <ScenarioBalk personenGesorteerd={personenGesorteerd} personen={personen} setPersonen={setPersonen} />
+              <VroegePensioenen personenGesorteerd={personenGesorteerd} personen={personen} pensioenen={pensioenen} setPensioenen={setPensioenen} />
               <div style={{ position: "relative", paddingLeft: 24 }}>
                 <div style={{ position: "absolute", left: 8, top: 12, bottom: 12, width: 2, background: "#2a4a5e", borderRadius: 1 }} />
-                {tijdlijnData.map((moment, mi) => (
-                  <TijdlijnMoment key={`${moment.datumLabel}-${mi}`} moment={moment} mi={mi} personenGesorteerd={personenGesorteerd} KLEUREN={KLEUREN} />
-                ))}
+                {/* fix-20: stopmomenten per persoon op de juiste plek tussen de inkomensmomenten */}
+                {[...tijdlijnData.map((moment, mi) => ({ soort: "moment", abs: moment.abs, moment, mi })),
+                  ...pensioenmomenten.map(m => ({ soort: "stop", abs: m.abs, m }))]
+                  .sort((a, b) => a.abs - b.abs || (a.soort === "stop" ? -1 : 1))
+                  .map((x, i) => x.soort === "stop"
+                    ? <StopMarkering key={`stop-${x.m.persoon.id}`} m={x.m} />
+                    : <TijdlijnMoment key={`${x.moment.datumLabel}-${x.mi}`} moment={x.moment} mi={x.mi} personenGesorteerd={personenGesorteerd} KLEUREN={KLEUREN} />)}
               </div>
             </div>
           )}
@@ -1074,7 +1085,11 @@ export default function PensioenApp() {
             <>
               {/* fix-7: stopleeftijd per persoon met schuifregelaar */}
               <ScenarioBalk personenGesorteerd={personenGesorteerd} personen={personen} setPersonen={setPersonen} />
+              <VroegePensioenen personenGesorteerd={personenGesorteerd} personen={personen} pensioenen={pensioenen} setPensioenen={setPensioenen} />
               <Inklapbaar titel="📈 Grafiek" samenvatting="bruto, netto en AOW per jaar">
+                <div style={{ fontSize: 11, color: "#7a9bb0", marginBottom: 6 }}>
+                  De gestippelde lijnen 🏁 tonen het jaar waarin {pensioenmomenten.map(m => m.naam).join(" en ")} stopt met werken.
+                </div>
                 <ResponsiveContainer width="100%" height={260}>
                   <LineChart data={chartData}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#2a4a5e" />
@@ -1082,7 +1097,7 @@ export default function PensioenApp() {
                     <YAxis stroke="#7a9bb0" tick={{ fontSize: 11 }} tickFormatter={v=>`€${(v/1000).toFixed(0)}k`} />
                     <Tooltip formatter={v=>[`€ ${Number(v).toLocaleString("nl-NL")}`]} contentStyle={{ background: "#0f1923", border: "1px solid #2a4a5e", borderRadius: 8, fontSize: 12 }} />
                     <Legend />
-                    {pensioenmomenten.map((m, i) => <ReferenceLine key={i} x={m.jaar} stroke={m.kleur} strokeDasharray="4 2" label={{ value: m.naam, position: "insideTopLeft", fill: m.kleur, fontSize: 10 }} />)}
+                    {pensioenmomenten.map((m, i) => <ReferenceLine key={i} x={m.jaar} stroke={m.kleur} strokeWidth={2} strokeDasharray="6 3" label={{ value: `🏁 ${m.naam} stopt ${lftLabel(maandenVan(m.persoon.pensioenLeeftijd))}`, position: i % 2 === 0 ? "insideTopLeft" : "insideBottomLeft", fill: m.kleur, fontSize: 11 }} />)}
                     <Line type="monotone" dataKey="totalBruto" name="Bruto" stroke="#c9a84c" strokeWidth={2} dot={false} />
                     <Line type="monotone" dataKey="totalNetto" name="Netto" stroke="#4caf8a" strokeWidth={2} dot={false} />
                     <Line type="monotone" dataKey="aowBruto"   name="AOW"   stroke="#5b9bd5" strokeWidth={1} dot={false} strokeDasharray="4 2" />
@@ -1411,6 +1426,70 @@ function UitlegScenario({ k, ref_, personen }) {
   );
 }
 
+// ─── fix-20: markering "stopt met werken" in de tijdlijn ──────────────────────
+function StopMarkering({ m }) {
+  const p = m.persoon;
+  return (
+    <div style={{ position: "relative", margin: "4px 0 14px", padding: "8px 14px", borderRadius: 8, border: `1px dashed ${m.kleur}`, background: `${m.kleur}14`, color: m.kleur, fontSize: 13, fontWeight: 700 }}>
+      <div style={{ position: "absolute", left: -21, top: "50%", marginTop: -7, width: 14, height: 14, borderRadius: 3, background: m.kleur, transform: "rotate(45deg)" }} />
+      🏁 {p.naam} stopt met werken · {lftLabel(maandenVan(p.pensioenLeeftijd))} ({absNaarLabel(m.abs)})
+    </div>
+  );
+}
+
+// ─── fix-20: pensioenen die ingaan terwijl iemand nog werkt ──────────────────
+function VroegePensioenen({ personenGesorteerd, personen, pensioenen, setPensioenen }) {
+  const euro = (v) => `€ ${Math.round(v).toLocaleString("nl-NL")}`;
+  const duur = (m) => m >= 12 ? `${Math.floor(m / 12)} jaar${m % 12 ? ` en ${m % 12} mnd` : ""}` : `${m} mnd`;
+  const zet = (id, velden) => setPensioenen(pensioenen.map(x => x.id === id ? { ...x, ...velden } : x));
+  const rijen = [];
+  personenGesorteerd.forEach((persoon, pi) => {
+    const stopM = maandenVan(persoon.pensioenLeeftijd ?? persoon.aowStartLeeftijd ?? 67.25);
+    pensioenen.filter(x => x.eigenaarId === persoon.id).forEach(x => {
+      const product = isProduct(x);
+      const ingang = product ? productStart(x, persoon, personen) : ingangLeeftijd(x, persoon);
+      const vroeg = stopM - maandenVan(ingang);
+      const verschoven = !product && x.ingangBijStoppen;
+      if (vroeg <= 0 && !verschoven) return;
+      const nu = product ? productUitkering(x, persoon, personen).bedragJr : pensioenDetail(x, persoon).bedrag;
+      const naStop = product ? productUitkering({ ...x, startBij: persoon.id }, persoon, personen).bedragJr : pensioenDetail({ ...x, ingangBijStoppen: true }, persoon).bedrag;
+      const polis = !product && verschoven ? pensioenDetail({ ...x, ingangBijStoppen: false }, persoon) : null;
+      rijen.push({ x, persoon, pi, product, ingang, vroeg, verschoven, nu, naStop, polis, tijdelijk: !product && x.totLeeftijd != null });
+    });
+  });
+  if (rijen.length === 0) return null;
+  const teVroeg = rijen.filter(r => r.vroeg > 0);
+  return (
+    <div style={{ padding: "12px 14px", background: teVroeg.length ? "#2d1a0e" : "#111d26", borderRadius: 10, border: `1px solid ${teVroeg.length ? "#e07b5455" : "#2a4a5e"}`, marginBottom: 20 }}>
+      {teVroeg.length > 0 && <div style={{ color: "#e0a07b", fontSize: 13, fontWeight: 700, marginBottom: 4 }}>⚠ {teVroeg.length === 1 ? "Eén pensioen gaat" : `${teVroeg.length} pensioenen gaan`} in terwijl je nog werkt</div>}
+      {teVroeg.length > 0 && <div style={{ color: "#b8c8d4", fontSize: 12, marginBottom: 10 }}>
+        Over een pensioen naast je salaris betaal je vaak meer belasting. Laat je het later ingaan, dan wordt het levenslang hoger (schatting).
+      </div>}
+      {rijen.map(({ x, persoon, pi, product, ingang, vroeg, verschoven, nu, naStop, polis, tijdelijk }) => {
+        const kleur = KLEUREN[pi % KLEUREN.length];
+        const naam = persoon.naam.split(" ")[0];
+        return (
+          <div key={x.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap", padding: "8px 0", borderTop: "1px solid #2a4a5e55", fontSize: 12, color: "#d4dde4" }}>
+            <div style={{ flex: "1 1 220px" }}>
+              <strong style={{ color: kleur }}>{naam}</strong> · {x.naam}
+              <div style={{ color: "#7a9bb0", fontSize: 11 }}>
+                {verschoven
+                  ? <>✓ gaat nu in bij stoppen ({lftLabel(maandenVan(ingang))}): {euro(nu)}/jr · volgens polis {lftLabel(maandenVan(polis.ingang))}: {euro(polis.bedrag)}/jr</>
+                  : <>gaat in op {lftLabel(maandenVan(ingang))} ({datumBijLeeftijd(persoon, ingang)}), <span style={{ color: "#e0a07b" }}>{duur(vroeg)} vóór {naam} stopt</span> · {euro(nu)}/jr</>}
+              </div>
+            </div>
+            {tijdelijk ? <span style={{ fontSize: 11, color: "#4a6a7e" }}>tijdelijke uitkering, niet te verschuiven</span>
+              : verschoven ? <button onClick={() => zet(x.id, { ingangBijStoppen: false })} style={btn("#7a9bb0")}>↩ Terug naar polisleeftijd</button>
+              : <button onClick={() => zet(x.id, product ? { startBij: persoon.id } : { ingangBijStoppen: true })} style={btn(kleur)}>
+                  Laat ingaan bij stoppen{!product && Math.round(naStop) !== Math.round(nu) ? ` → ${euro(naStop)}/jr` : ""}
+                </button>}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 // ─── fix-7: balk op Prognose om per persoon met de stopleeftijd te spelen ─────
 function ScenarioBalk({ personenGesorteerd, personen, setPersonen }) {
   if (personenGesorteerd.length === 0) return null;
@@ -1590,6 +1669,12 @@ function PensioenRij({ p, persoon, alle, setPensioenen, kleur }) {
           <Field label="Te bereiken/jr bij doorwerken (€)" value={p.teBereiken ?? 0} onChange={v => update("teBereiken", +v)} type="number" />
         </> : <Field label="Bruto/jr (€)" value={p.bruto_jaar??0} onChange={v => update("bruto_jaar", +v)} type="number" />}
       </Grid>
+      {persoon && p.totLeeftijd == null && (
+        <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 12, color: "#b8c8d4", marginBottom: 8, cursor: "pointer" }}>
+          <input type="checkbox" checked={!!p.ingangBijStoppen} onChange={e => update("ingangBijStoppen", e.target.checked)} style={{ accentColor: kleur }} />
+          Laat dit pensioen ingaan zodra {persoon.naam.split(" ")[0]} stopt met werken ({lftLabel(maandenVan(persoon.pensioenLeeftijd ?? p.startLeeftijd))})   {/* fix-20 */}
+        </label>
+      )}
       {persoon && heeftOpbouw && (
         <div style={{ fontSize: 12, color: "#b8c8d4", background: "#1a2d3d", borderRadius: 8, padding: "8px 12px" }}>
           Bij stoppen op {lftLabel(maandenVan(persoon.pensioenLeeftijd ?? p.startLeeftijd))}: <strong style={{ color: kleur }}>€ {Math.round(d.basis).toLocaleString("nl-NL")}/jr</strong> op {lftLabel(maandenVan(p.startLeeftijd))}

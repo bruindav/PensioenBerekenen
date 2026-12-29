@@ -2,6 +2,7 @@
 // fix-4: nieuwe pagina's Help, Privacy en Disclaimer
 // fix-5: help uitgebreid met banksparen en koopsommen
 // fix-6: verwijderen via 🗑-knop met bevestiging; blokken inklapbaar
+// fix-20: uitleg stopmoment-lijn en pensioenen die ingaan terwijl je nog werkt
 // fix-10: vergelijking met uitleg in gewone woorden
 // fix-9: Simulatie = scenario's stoppen met werken bewaren en vergelijken
 // fix-7: uitleg scenario stoppen met werken; AOW-tekst gecorrigeerd (opbouw door wonen, niet werken)
@@ -112,6 +113,10 @@ export function HelpPagina({ naar }) {
       <ul style={s.ul}>
         <li><strong>📋 Tijdlijn</strong> — alle inkomensmomenten onder elkaar; klap een moment open voor de details per persoon.</li>
         <li><strong>📈 Grafiek &amp; tabel</strong> — bruto, netto en AOW per jaar over 30 jaar.</li>
+        <li><strong>🏁 Stopt met werken</strong> — in de tijdlijn en de grafiek zie je per persoon wanneer die stopt met werken.</li>
+        <li><strong>⚠ Pensioen gaat in terwijl je nog werkt</strong> — de app toont welke pensioenen ingaan vóór je stopt. Met <em>Laat ingaan bij stoppen</em>
+          verschuif je zo'n pensioen naar je stopdatum; het wordt dan levenslang wat hoger (schatting). Hetzelfde kan per pensioen bij Pensioenen,
+          en met <em>Terug naar polisleeftijd</em> zet je het weer terug.</li>
       </ul>
 
       <h2 style={s.h2}>Hoe wordt netto berekend?</h2>
