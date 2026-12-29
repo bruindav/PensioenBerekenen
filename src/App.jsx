@@ -1,4 +1,8 @@
 // PENSIOEN PLANNER - src/App.jsx
+// fix-25: - tabbladen Prognose en Simulatie samengevoegd tot "Prognose & scenario's" (zelfde mogelijkheden:
+//           schuifregelaars, pensioeningang, hoog-laag, details per persoon, tijdlijn, grafiek, tabel, vergelijken)
+//         - salaris per persoon (bruto/jr) telt mee zolang die persoon werkt; met arbeidskorting 2026 en
+//           zonder Zvw-inhouding op loon (die betaalt de werkgever)
 // fix-24: tabellen in Simulatie (pensioenen en banksparen) met dezelfde vaste kolombreedtes, zodat de kolommen onder elkaar staan
 // fix-23: schakelaar Bruto | Netto (header, onthouden in de browser). Bij netto staan pensioenen, AOW en producten
 //         als netto per maand: elk onderdeel krijgt het netto-percentage van het totale inkomen van die persoon
@@ -67,7 +71,7 @@ import { HelpPagina, PrivacyPagina, DisclaimerPagina } from "./InfoPaginas.jsx";
 import { maakDemoData } from "./DemoData.js";
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, ReferenceLine } from "recharts";
 
-const FIX_NR = "fix-24";
+const FIX_NR = "fix-25";
 
 // ─── IndexedDB ────────────────────────────────────────────────────────────────
 const DB_NAME = "pensioenPlanner";
@@ -114,7 +118,16 @@ const BEL = {
 };
 
 // Geeft { netto, belasting, zvw } per jaar
-function berekenNettoDetail(bruto, aowGerechtigd = false, alleenstaand = false) {
+// fix-25: arbeidskorting 2026 (Belastingdienst), aparte tabel als je de AOW-leeftijd hebt
+function arbeidskorting(a, aow) {
+  if (!(a > 0)) return 0;
+  const k = aow
+    ? (a <= 11965 ? 0.04156 * a : a <= 25845 ? 498 + 0.15483 * (a - 11965) : a <= 45592 ? 2647 + 0.00974 * (a - 25845) : a <= 132920 ? 2840 - 0.0325 * (a - 45592) : 0)
+    : (a <= 11965 ? 0.08324 * a : a <= 25845 ? 996 + 0.31009 * (a - 11965) : a <= 45592 ? 5300 + 0.0195 * (a - 25845) : a <= 132920 ? 5685 - 0.0651 * (a - 45592) : 0);
+  return Math.max(0, k);
+}
+// arbeid = het deel van bruto dat salaris is (fix-25)
+function berekenNettoDetail(bruto, aowGerechtigd = false, alleenstaand = false, arbeid = 0) {
   if (bruto <= 0) return { netto: 0, belasting: 0, zvw: 0 };
   const t = aowGerechtigd ? BEL.tariefAOW : BEL.tariefJong;
   const s1 = Math.min(bruto, BEL.schijf1Grens);
@@ -128,8 +141,10 @@ function berekenNettoDetail(bruto, aowGerechtigd = false, alleenstaand = false) 
     kortingen += Math.max(0, BEL.ouderenMax - Math.max(0, bruto - BEL.ouderenGrens) * BEL.ouderenAfbouw);
     if (alleenstaand) kortingen += BEL.alleenstaandeOuderen;
   }
+  kortingen += arbeidskorting(arbeid, aowGerechtigd);                     // fix-25
   bel = Math.max(0, bel - kortingen);
-  const zvw = Math.min(bruto, BEL.zvwMax) * BEL.zvwPct;
+  // Zvw: over loon betaalt de werkgever de bijdrage; over pensioen/AOW wordt die ingehouden (samen tot het maximum)
+  const zvw = Math.min(Math.max(0, bruto - arbeid), Math.max(0, BEL.zvwMax - arbeid)) * BEL.zvwPct;
   return { netto: Math.round(bruto - bel - zvw), belasting: Math.round(bel), zvw: Math.round(zvw) };
 }
 function berekenNetto(bruto, aowGerechtigd = false, alleenstaand = false) {
@@ -584,7 +599,7 @@ export default function PensioenApp() {
     let totPensioenBruto = 0, totAowBruto = 0, totNetto = 0, totBelasting = 0, totZvw = 0;
     const perPersoon = {};
 
-    let totPensioenNetto = 0, totAowNetto = 0;
+    let totPensioenNetto = 0, totAowNetto = 0, totSalaris = 0, totSalarisNetto = 0;   // fix-25: salaris
     pers.forEach((persoon) => {
       const isSamen = isSamenwonend(persoon);
       const lftM = lftMaanden(persoon, abs);
@@ -611,6 +626,12 @@ export default function PensioenApp() {
         }
       });
 
+      // fix-25: salaris zolang deze persoon nog werkt (niet in het verleden)
+      let persoonSalaris = 0;
+      if (persoon.salarisJr > 0 && abs >= NU_ABS && lftM < maandenVan(persoon.pensioenLeeftijd ?? persoon.aowStartLeeftijd ?? 67.25)) {
+        persoonSalaris = persoon.salarisJr;
+        items.push({ type: "salaris", naam: "Salaris", bedragJr: Math.round(persoonSalaris), eigenaar: persoon.naam, eigenaarIdx, isNetto: false });
+      }
       const aowStartM = maandenVan(persoon.aowStartLeeftijd ?? 67.25);
       const aowGerechtigd = lftM >= aowStartM;
       let persoonAowBruto = 0;
@@ -622,13 +643,14 @@ export default function PensioenApp() {
       }
 
       totPensioenBruto += persoonPensioenBruto;
-      const nd = berekenNettoDetail(Math.round(persoonPensioenBruto) + Math.round(persoonAowBruto), aowGerechtigd, !isSamen);
+      const nd = berekenNettoDetail(Math.round(persoonPensioenBruto) + Math.round(persoonAowBruto) + Math.round(persoonSalaris), aowGerechtigd, !isSamen, Math.round(persoonSalaris));
+      totSalaris += persoonSalaris;
       totNetto += nd.netto; totBelasting += nd.belasting; totZvw += nd.zvw;
       // fix-23: netto per onderdeel = bruto × (netto / bruto) van deze persoon in deze maand
-      const persBruto = Math.round(persoonPensioenBruto) + Math.round(persoonAowBruto);
+      const persBruto = Math.round(persoonPensioenBruto) + Math.round(persoonAowBruto) + Math.round(persoonSalaris);
       const factor = persBruto > 0 ? nd.netto / persBruto : 1;
       for (let ii = eersteItem; ii < items.length; ii++) items[ii].nettoJr = Math.round(items[ii].bedragJr * factor);
-      totPensioenNetto += persoonPensioenBruto * factor; totAowNetto += persoonAowBruto * factor;
+      totPensioenNetto += persoonPensioenBruto * factor; totAowNetto += persoonAowBruto * factor; totSalarisNetto += persoonSalaris * factor;
       perPersoon[persoon.id] = { lftM, pensioenBruto: persoonPensioenBruto, aowBruto: persoonAowBruto, factor, netto: nd.netto };
     });
 
@@ -650,7 +672,7 @@ export default function PensioenApp() {
     if (woning > 0)    { items.push({ type: "vermogen", naam: "Woning (hypotheek/verkoop)", bedragJr: woning, nettoJr: woning, eigenaar: "", eigenaarIdx: -1, isNetto: true }); totNetto += woning; }
 
     return {
-      totBrutoMnd: Math.round((totPensioenBruto + totAowBruto) / 12),
+      totBrutoMnd: Math.round((totPensioenBruto + totAowBruto + totSalaris) / 12),
       totNettoMnd: Math.round(totNetto / 12),
       belastingMnd: Math.round(totBelasting / 12), zvwMnd: Math.round(totZvw / 12),
       totNettoMndZonderVermogen: Math.round((totNetto - spaargeld - woning) / 12),
@@ -658,6 +680,7 @@ export default function PensioenApp() {
       // jaarbedragen voor grafiek/tabel
       pensioenBrutoJr: totPensioenBruto, aowBrutoJr: totAowBruto, nettoJr: totNetto, perPersoon,
       pensioenNettoJr: totPensioenNetto, aowNettoJr: totAowNetto,                          // fix-23
+      salarisBrutoJr: totSalaris, salarisNettoJr: totSalarisNetto,                         // fix-25
     };
   }
 
@@ -703,8 +726,12 @@ export default function PensioenApp() {
     })).filter(x => x.bedragJr > 0);
     const netto = (abs) => berekenMaand(abs, pers).totNettoMndZonderVermogen;
     const eind = netto(eindAbs);
+    // fix-25: is het salaris ingevuld van iedereen die later stopt dan de eerste? Dan telt die tussenperiode mee.
+    const eersteStop = Math.min(...stopAbs);
+    const salarisBekend = pers.every((p, i) => stopAbs[i] === eersteStop || p.salarisJr > 0);
+    const vanafAbs = salarisBekend ? eersteStop : beginAbs;
     let laagste = eind, laagsteAbs = eindAbs, aanvulling = 0;
-    for (let a = beginAbs; a < eindAbs; a++) {
+    for (let a = vanafAbs; a < eindAbs; a++) {
       const n = netto(a);
       if (n < laagste) { laagste = n; laagsteAbs = a; }
       aanvulling += Math.max(0, eind - n);
@@ -722,14 +749,14 @@ export default function PensioenApp() {
         aowAbs, eersteInkomen: Math.min(aowAbs, ...ingangen), modus: p.ingangModus ?? "standaard",
         ingangLft: pensIngang.length ? Math.min(...pensIngang) : null, ingangAbs: pensIngang.length ? gebAbs(p) + maandenVan(Math.min(...pensIngang)) : null,
         laatsteLft: pensIngang.length ? Math.max(...pensIngang) : null, laatsteAbs: pensIngang.length ? gebAbs(p) + maandenVan(Math.max(...pensIngang)) : null,
-        hoogLaag: !!p.hoogLaag };
+        hoogLaag: !!p.hoogLaag, salarisJr: p.salarisJr > 0 ? p.salarisJr : 0 };
     });
     // fix-23: levenslang pensioen netto per maand in de eindsituatie (zelfde verhouding als de rest)
     const eindMaand = berekenMaand(eindAbs, pers);
     const pensioenNettoMnd = pers.reduce((t, p) => t + pensioenen
       .filter(x => x.eigenaarId === p.id && !isProduct(x) && x.totLeeftijd == null)
       .reduce((u, x) => u + pensioenDetail(x, p).laag, 0) * (eindMaand.perPersoon[p.id]?.factor ?? 1) / 12, 0);
-    return { stopAbs, beginAbs, eindAbs, nettoBegin: netto(beginAbs), laagste, laagsteAbs, eind, aanvulling: Math.round(aanvulling), pensioenJr, pensioenNettoMnd, info, producten };
+    return { stopAbs, beginAbs, eindAbs, vanafAbs, salarisBekend, nettoTussen: eersteStop < beginAbs ? netto(eersteStop) : null, nettoBegin: netto(beginAbs), laagste, laagsteAbs, eind, aanvulling: Math.round(aanvulling), pensioenJr, pensioenNettoMnd, info, producten };
   }
   const SCEN_VELDEN = ["pensioenLeeftijd", "ingangModus", "ingangLeeftijd", "hoogLaag"];
   const metInstellingen = (inst) => personen.map(p => ({ ...p, ...(inst?.[p.id] ?? {}) }));
@@ -763,17 +790,19 @@ export default function PensioenApp() {
     if (personen.length === 0) return [];
     return Array.from({ length: 30 }, (_, i) => {
       const jaar = startJaar + i;
-      let pens = 0, aow = 0, netto = 0, spaar = 0, won = 0, pensN = 0, aowN = 0;
+      let pens = 0, aow = 0, netto = 0, spaar = 0, won = 0, pensN = 0, aowN = 0, sal = 0, salN = 0;
       const penPP = {};
       for (let m = 0; m < 12; m++) {
         const d = berekenMaand(jaar * 12 + m);
         pens += d.pensioenBrutoJr / 12; aow += d.aowBrutoJr / 12; netto += d.nettoJr / 12;
         spaar += d.spaargeld / 12; won += d.woning / 12;
         pensN += d.pensioenNettoJr / 12; aowN += d.aowNettoJr / 12;                                    // fix-23
+        sal += d.salarisBrutoJr / 12; salN += d.salarisNettoJr / 12;                                    // fix-25
         personen.forEach(p => { penPP[p.id] = (penPP[p.id] ?? 0) + d.perPersoon[p.id].pensioenBruto / 12; });
       }
-      const totalBruto = Math.round(pens + aow + spaar + won);
+      const totalBruto = Math.round(pens + aow + sal + spaar + won);
       const rij = { jaar, pensioenBruto: Math.round(pens), aowBruto: Math.round(aow), spaargeld: Math.round(spaar), woning: Math.round(won), totalBruto, totalNetto: Math.round(netto), totalNettoMaand: Math.round(netto / 12), totalBrutoMaand: Math.round(totalBruto / 12),
+        salarisBruto: Math.round(sal), salarisNettoMaand: Math.round(salN / 12),             // fix-25
         pensioenNettoMaand: Math.round(pensN / 12), aowNettoMaand: Math.round(aowN / 12), spaarMaand: Math.round(spaar / 12), woningMaand: Math.round(won / 12) };   // fix-23
       personen.forEach(p => {
         const lftDec = lftMaanden(p, jaar * 12 + 11); // leeftijd in december
@@ -787,7 +816,7 @@ export default function PensioenApp() {
 
   // fix-9: kolommen voor de vergelijking (alleen berekend op het tabblad Simulatie)
   const vergelijking = useMemo(() => {
-    if (tab !== "simulatie" || personen.length === 0) return null;
+    if (tab !== "prognose" || prognoseView !== "vergelijk" || personen.length === 0) return null;   // fix-25
     const kolommen = [
       { id: "door", naam: "Doorwerken tot AOW", pers: personen.map(doorwerkScenario), kleur: "#7a9bb0" },
       { id: "huidig", naam: "Huidige instelling", pers: personen, kleur: "#c9a84c" },
@@ -801,7 +830,7 @@ export default function PensioenApp() {
       return rij;
     });
     return { kolommen, grafiek };
-  }, [tab, personen, pensioenen, simulatie]);
+  }, [tab, prognoseView, personen, pensioenen, simulatie, vermogen]);
 
   if (!geladen) return <div style={{ background: "#0f1923", minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", color: "#c9a84c", fontFamily: "Georgia,serif", fontSize: 18 }}>Gegevens laden...</div>;
 
@@ -868,7 +897,7 @@ export default function PensioenApp() {
       )}
 
       <div style={{ display: "flex", background: "#111d26", borderBottom: "1px solid #2a4a5e", overflowX: "auto" }}>
-        {[["profiel","👤 Mijn situatie"],["pensioenen","📄 Pensioenen"],["vermogen","🏠 Vermogen"],["simulatie","🎮 Simulatie"],["prognose","📈 Prognose"]].map(([key, label]) => (
+        {[["profiel","👤 Mijn situatie"],["pensioenen","📄 Pensioenen"],["vermogen","🏠 Vermogen"],["prognose","📈 Prognose & scenario's"]].map(([key, label]) => (
           <button key={key} onClick={() => { setTab(key); if (infoPagina) naarInfo(null); }} style={{ padding: "12px 20px", border: "none", cursor: "pointer", fontSize: 13, fontWeight: 600, whiteSpace: "nowrap", background: !infoPagina && tab === key ? "#1a2d3d" : "transparent", color: !infoPagina && tab === key ? "#c9a84c" : "#7a9bb0", borderBottom: !infoPagina && tab === key ? "2px solid #c9a84c" : "2px solid transparent" }}>{label}</button>
         ))}
       </div>
@@ -915,6 +944,7 @@ export default function PensioenApp() {
                   </select>
                 </div>
                 <Field label="AOW vanaf leeftijd" value={persoon.aowStartLeeftijd ?? 67.25} onChange={v => setPersonen(personen.map(p => p.id === persoon.id ? { ...p, aowStartLeeftijd: +v } : p))} type="number" />
+                <Field label="Salaris tot stoppen — bruto/jr (€)" value={persoon.salarisJr ?? ""} onChange={v => setPersonen(personen.map(p => p.id === persoon.id ? { ...p, salarisJr: v === "" ? 0 : +v } : p))} type="number" />   {/* fix-25 */}
               </Grid>
               {/* fix-7: AOW hangt af van wonen in NL, niet van werken */}
               {persoon.aowSamen > 0 && (() => {
@@ -940,7 +970,7 @@ export default function PensioenApp() {
               {/* fix-9: het scenario zelf staat op het tabblad Simulatie */}
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap", background: "#111d26", border: `1px solid ${KLEUREN[pi % KLEUREN.length]}33`, borderRadius: 10, padding: "10px 14px", fontSize: 13, color: "#b8c8d4" }}>
                 <span>🎮 Stopt met werken op <strong style={{ color: KLEUREN[pi % KLEUREN.length] }}>{lftLabel(maandenVan(persoon.pensioenLeeftijd ?? 67.25))}</strong> ({datumBijLeeftijd(persoon, persoon.pensioenLeeftijd ?? 67.25)}) · {INGANG_TEKST[persoon.ingangModus ?? "standaard"]}{persoon.hoogLaag ? " · hoog-laag" : ""}</span>
-                <button onClick={() => setTab("simulatie")} style={btn(KLEUREN[pi % KLEUREN.length])}>Aanpassen in Simulatie →</button>
+                <button onClick={() => setTab("prognose")} style={btn(KLEUREN[pi % KLEUREN.length])}>Aanpassen in Prognose →</button>
               </div>
               <VerwijderKnop wat={`${persoon.naam} en alle pensioenen van deze persoon`} onVerwijder={() => { setPersonen(personen.filter(p => p.id !== persoon.id)); setPensioenen(pensioenen.filter(p => p.eigenaarId !== persoon.id)); }} />
             </Inklapbaar>
@@ -1039,18 +1069,18 @@ export default function PensioenApp() {
           </Inklapbaar>
         </Section>}
 
-        {/* SIMULATIE */}
-        {/* SIMULATIE (fix-9): scenario's stoppen met werken */}
-        {tab === "simulatie" && <Section title="Simulatie: wanneer stoppen we?">
+        {/* PROGNOSE */}
+        {tab === "prognose" && <Section title="Prognose & scenario's">
           {personen.length === 0 ? <p style={{ color: "#7a9bb0" }}>Importeer eerst je pensioenoverzicht.</p> : <>
-          <div style={{ padding: 12, background: "#1a2d3d", borderRadius: 10, border: "1px solid #2a4a5e", marginBottom: 20, fontSize: 13, color: "#b8c8d4", lineHeight: 1.6 }}>
-            Speel hier met <strong>wanneer ieder van jullie stopt met werken</strong> en <strong>wanneer het pensioen ingaat</strong>.
-            Wat je instelt, werkt direct door in de Prognose. Tevreden over een variant? <strong>Bewaar</strong> hem en vergelijk hem onderaan
-            met andere varianten en met doorwerken tot de AOW-leeftijd.
+          {/* fix-25: Prognose en Simulatie samengevoegd */}
+          <div style={{ padding: 12, background: "#1a2d3d", borderRadius: 10, border: "1px solid #2a4a5e", marginBottom: 16, fontSize: 13, color: "#b8c8d4", lineHeight: 1.6 }}>
+            Schuif <strong>wanneer ieder van jullie stopt met werken</strong>. Per persoon kies je daaronder wanneer het pensioen ingaat, hoog-laag en het <strong>salaris</strong> zolang je werkt.
+            Alles hieronder rekent direct mee: de tijdlijn, de grafiek en tabel, en bij <strong>Vergelijken</strong> bewaar je plannen en zet je ze naast elkaar.
           </div>
+          <ScenarioBalk personenGesorteerd={personenGesorteerd} personen={personen} setPersonen={setPersonen} />
           {personenGesorteerd.map((persoon, pi) => (
-            <StopScenario key={persoon.id} sub={false} persoon={persoon} kleur={KLEUREN[pi % KLEUREN.length]}
-              titel={<>{pi === 0 ? "👤" : "👥"} {persoon.naam}</>}
+            <StopScenario key={persoon.id} sub={false} zonderSchuif persoon={persoon} kleur={KLEUREN[pi % KLEUREN.length]}
+              titel={<>⚙️ {persoon.naam.split(" ")[0]}: pensioeningang, salaris en details</>}
               pensioenen={pensioenen.filter(p => p.eigenaarId === persoon.id && !isProduct(p))}
               producten={pensioenen.filter(p => p.eigenaarId === persoon.id && isProduct(p))} allePersonen={personen}
               updateProduct={(id, velden) => setPensioenen(pensioenen.map(x => x.id === id ? { ...x, ...velden } : x))}
@@ -1058,36 +1088,7 @@ export default function PensioenApp() {
               partnerNaam={personen.find(p => p.id !== persoon.id)?.naam?.split(" ")[0]}
               update={(velden) => setPersonen(personen.map(p => p.id === persoon.id ? { ...p, ...velden } : p))} />
           ))}
-          {vergelijking && <>
-            <Inklapbaar titel="⚖️ Vergelijken" samenvatting={`${vergelijking.kolommen.length - 2} bewaard`}>
-              <BewaarScenario standaardNaam={personenGesorteerd.map(p => `${p.naam.split(" ")[0]} ${lftLabel(maandenVan(p.pensioenLeeftijd ?? 67.25))}`).join(" · ")}
-                onBewaar={naam => setSimulatie({ ...simulatie, scenarios: [...(simulatie.scenarios ?? []), { id: `sc_${Date.now()}`, naam, instellingen: huidigeInstellingen() }] })} />
-              <ScenarioVergelijking kolommen={vergelijking.kolommen} personenGesorteerd={personenGesorteerd} toonNetto={toonNetto}
-                onToepassen={inst => setPersonen(metInstellingen(inst))}
-                onVerwijder={id => setSimulatie({ ...simulatie, scenarios: simulatie.scenarios.filter(x => x.id !== id) })} />
-            </Inklapbaar>
-            <Inklapbaar titel="📈 Netto per maand per scenario" samenvatting="gemiddeld per jaar">
-              <div style={{ fontSize: 11, color: "#4a6a7e", marginBottom: 8 }}>Pensioen + AOW na belasting, zonder salaris en zonder spaargeld/woning.</div>
-              <ResponsiveContainer width="100%" height={260}>
-                <LineChart data={vergelijking.grafiek}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#2a4a5e" />
-                  <XAxis dataKey="jaar" stroke="#7a9bb0" tick={{ fontSize: 11 }} />
-                  <YAxis stroke="#7a9bb0" tick={{ fontSize: 11 }} tickFormatter={v => `€${(v / 1000).toFixed(1)}k`} />
-                  <Tooltip formatter={v => [`€ ${Number(v).toLocaleString("nl-NL")}/mnd netto`]} contentStyle={{ background: "#0f1923", border: "1px solid #2a4a5e", borderRadius: 8, fontSize: 12 }} />
-                  <Legend wrapperStyle={{ fontSize: 12 }} />
-                  {vergelijking.kolommen.map(k => <Line key={k.id} type="stepAfter" dataKey={k.id} name={k.naam} stroke={k.kleur} strokeWidth={k.id === "huidig" ? 2.5 : 1.5} strokeDasharray={k.id === "door" ? "5 3" : undefined} dot={false} />)}
-                </LineChart>
-              </ResponsiveContainer>
-            </Inklapbaar>
-          </>}
-          <div style={{ fontSize: 12, color: "#7a9bb0", marginTop: 4 }}>
-            💶 Extra pensioen kopen (bijv. met spaargeld)? Voeg bij <a href="#" onClick={e => { e.preventDefault(); setTab("pensioenen"); }} style={{ color: "#c9a84c" }}>Pensioenen</a> een <strong>koopsom</strong> toe; die telt dan mee in alle scenario's.
-          </div>
-          </>}
-        </Section>}
-
-        {/* PROGNOSE */}
-        {tab === "prognose" && <Section title="Inkomensprognose">
+          <VroegePensioenen personenGesorteerd={personenGesorteerd} personen={personen} pensioenen={pensioenen} setPensioenen={setPensioenen} />
           {/* fix-16: spaargeld en woning optioneel meenemen in de prognose */}
           <div style={{ background: "#1a2d3d", border: "1px solid #2a4a5e", borderRadius: 10, padding: "10px 14px", marginBottom: 14, fontSize: 13 }}>
             <div style={{ fontSize: 11, color: "#7a9bb0", marginBottom: 6 }}>Meenemen in de prognose (bedragen netto, instellen bij tabblad Vermogen)</div>
@@ -1110,16 +1111,14 @@ export default function PensioenApp() {
               <span style={{ color: "#7a9bb0" }}>Nog niets ingevuld. Vul bij <a href="#" onClick={e => { e.preventDefault(); setTab("vermogen"); }} style={{ color: "#c9a84c" }}>Vermogen</a> in hoeveel je per jaar uit spaargeld of woning wilt inzetten.</span>
             )}
           </div>
-          <div style={{ display: "flex", gap: 8, marginBottom: 20 }}>
+          <div style={{ display: "flex", gap: 8, marginBottom: 20, flexWrap: "wrap" }}>
             <button onClick={() => setPrognoseView("tijdlijn")} style={{ ...btn(prognoseView === "tijdlijn" ? "#c9a84c" : "#3a5a6e"), fontWeight: prognoseView === "tijdlijn" ? 700 : 400 }}>📋 Tijdlijn</button>
             <button onClick={() => setPrognoseView("grafiek")}  style={{ ...btn(prognoseView === "grafiek"  ? "#c9a84c" : "#3a5a6e"), fontWeight: prognoseView === "grafiek"  ? 700 : 400 }}>📈 Grafiek & tabel</button>
+            <button onClick={() => setPrognoseView("vergelijk")} style={{ ...btn(prognoseView === "vergelijk" ? "#c9a84c" : "#3a5a6e"), fontWeight: prognoseView === "vergelijk" ? 700 : 400 }}>⚖️ Vergelijken</button>
           </div>
 
           {prognoseView === "tijdlijn" && (
             <div>
-              {/* fix-7: stopleeftijd per persoon met schuifregelaar */}
-              <ScenarioBalk personenGesorteerd={personenGesorteerd} personen={personen} setPersonen={setPersonen} />
-              <VroegePensioenen personenGesorteerd={personenGesorteerd} personen={personen} pensioenen={pensioenen} setPensioenen={setPensioenen} />
               <div style={{ position: "relative", paddingLeft: 24 }}>
                 <div style={{ position: "absolute", left: 8, top: 12, bottom: 12, width: 2, background: "#2a4a5e", borderRadius: 1 }} />
                 {/* fix-20: stopmomenten per persoon op de juiste plek tussen de inkomensmomenten */}
@@ -1135,9 +1134,6 @@ export default function PensioenApp() {
 
           {prognoseView === "grafiek" && (
             <>
-              {/* fix-7: stopleeftijd per persoon met schuifregelaar */}
-              <ScenarioBalk personenGesorteerd={personenGesorteerd} personen={personen} setPersonen={setPersonen} />
-              <VroegePensioenen personenGesorteerd={personenGesorteerd} personen={personen} pensioenen={pensioenen} setPensioenen={setPensioenen} />
               <Inklapbaar titel="📈 Grafiek" samenvatting={toonNetto ? "netto per maand: totaal, pensioen en AOW" : "bruto, netto en AOW per jaar"}>
                 <div style={{ fontSize: 11, color: "#7a9bb0", marginBottom: 6 }}>
                   De gestippelde lijnen 🏁 tonen het jaar waarin {pensioenmomenten.map(m => m.naam).join(" en ")} stopt met werken.
@@ -1153,6 +1149,7 @@ export default function PensioenApp() {
                     {toonNetto ? [
                       <Line key="n" type="monotone" dataKey="totalNettoMaand" name="Netto te besteden (per maand)" stroke="#4caf8a" strokeWidth={2.5} dot={false} />,
                       <Line key="p" type="monotone" dataKey="pensioenNettoMaand" name="Pensioen netto/mnd" stroke="#c9a84c" strokeWidth={1.5} dot={false} />,
+                      ...(chartData.some(r => r.salarisBruto > 0) ? [<Line key="s" type="stepAfter" dataKey="salarisNettoMaand" name="Salaris netto/mnd" stroke="#e0a07b" strokeWidth={1.5} dot={false} />] : []),
                       <Line key="a" type="monotone" dataKey="aowNettoMaand" name="AOW netto/mnd" stroke="#5b9bd5" strokeWidth={1} dot={false} strokeDasharray="4 2" />,
                     ] : [
                       <Line key="b" type="monotone" dataKey="totalBruto" name="Bruto (per jaar)" stroke="#c9a84c" strokeWidth={2} dot={false} />,
@@ -1170,11 +1167,13 @@ export default function PensioenApp() {
                       <th style={th}>Jaar</th>
                       {personenGesorteerd.map((p, pi) => <th key={p.id} style={{ ...th, color: KLEUREN[pi % KLEUREN.length] }}>{p.naam.split(" ")[0]} lft</th>)}
                       {toonNetto ? <>
+                        {chartData.some(r => r.salarisBruto > 0) && <th style={th}>Salaris netto/mnd</th>}
                         <th style={th}>Pensioen netto/mnd</th><th style={th}>AOW netto/mnd</th>
                         <th style={{ ...th, color: "#4caf8a" }}>Spaar netto/mnd</th>
                         <th style={{ ...th, color: "#4caf8a" }}>Woning netto/mnd</th>
                         <th style={th}>Netto te besteden/mnd</th>
                       </> : <>
+                      {chartData.some(r => r.salarisBruto > 0) && <th style={th}>Salaris bruto/jr</th>}
                       <th style={th}>Pensioen bruto/jr</th><th style={th}>AOW bruto/jr</th>
                       <th style={{ ...th, color: "#4caf8a" }}>Spaar netto/jr</th>
                       <th style={{ ...th, color: "#4caf8a" }}>Woning netto/jr</th>
@@ -1190,12 +1189,14 @@ export default function PensioenApp() {
                           <td style={{ ...cel, color: isMoment ? "#4caf8a" : "#e8dcc8", fontWeight: isMoment ? 700 : 400 }}>{r.jaar}{isMoment ? " 📍" : ""}</td>
                           {personenGesorteerd.map((p, pi) => <td key={p.id} style={{ ...cel, color: r[`lftNum_${p.id}`] >= p.pensioenLeeftijd ? KLEUREN[pi % KLEUREN.length] : "#4a6a7e" }}>{r[`lft_${p.id}`]}</td>)}
                           {toonNetto ? <>
+                            {chartData.some(x => x.salarisBruto > 0) && <td style={{ ...cel, color: r.salarisNettoMaand > 0 ? "#e0a07b" : "#4a6a7e" }}>{r.salarisNettoMaand > 0 ? `€ ${r.salarisNettoMaand.toLocaleString("nl-NL")}` : "—"}</td>}
                             <td style={cel}>€ {r.pensioenNettoMaand.toLocaleString("nl-NL")}</td>
                             <td style={cel}>€ {r.aowNettoMaand.toLocaleString("nl-NL")}</td>
                             <td style={{ ...cel, color: r.spaarMaand > 0 ? "#4caf8a" : "#4a6a7e" }}>{r.spaarMaand > 0 ? `€ ${r.spaarMaand.toLocaleString("nl-NL")}` : "—"}</td>
                             <td style={{ ...cel, color: r.woningMaand > 0 ? "#4caf8a" : "#4a6a7e" }}>{r.woningMaand > 0 ? `€ ${r.woningMaand.toLocaleString("nl-NL")}` : "—"}</td>
                             <td style={{ ...cel, color: "#4caf8a", fontWeight: 700 }}>€ {r.totalNettoMaand.toLocaleString("nl-NL")}</td>
                           </> : <>
+                          {chartData.some(x => x.salarisBruto > 0) && <td style={{ ...cel, color: r.salarisBruto > 0 ? "#e0a07b" : "#4a6a7e" }}>{r.salarisBruto > 0 ? `€ ${r.salarisBruto.toLocaleString("nl-NL")}` : "—"}</td>}
                           <td style={cel}>€ {r.pensioenBruto.toLocaleString("nl-NL")}</td>
                           <td style={cel}>€ {r.aowBruto.toLocaleString("nl-NL")}</td>
                           <td style={{ ...cel, color: r.spaargeld > 0 ? "#4caf8a" : "#4a6a7e" }}>{r.spaargeld > 0 ? `€ ${r.spaargeld.toLocaleString("nl-NL")}` : "—"}</td>
@@ -1212,6 +1213,34 @@ export default function PensioenApp() {
               </Inklapbaar>
             </>
           )}
+          {prognoseView === "vergelijk" && <>
+          {vergelijking && <>
+            <Inklapbaar titel="⚖️ Plannen vergelijken" standaardOpen samenvatting={`${vergelijking.kolommen.length - 2} bewaard`}>
+              <BewaarScenario standaardNaam={personenGesorteerd.map(p => `${p.naam.split(" ")[0]} ${lftLabel(maandenVan(p.pensioenLeeftijd ?? 67.25))}`).join(" · ")}
+                onBewaar={naam => setSimulatie({ ...simulatie, scenarios: [...(simulatie.scenarios ?? []), { id: `sc_${Date.now()}`, naam, instellingen: huidigeInstellingen() }] })} />
+              <ScenarioVergelijking kolommen={vergelijking.kolommen} personenGesorteerd={personenGesorteerd} toonNetto={toonNetto}
+                onToepassen={inst => setPersonen(metInstellingen(inst))}
+                onVerwijder={id => setSimulatie({ ...simulatie, scenarios: simulatie.scenarios.filter(x => x.id !== id) })} />
+            </Inklapbaar>
+            <Inklapbaar titel="📈 Netto per maand per scenario" samenvatting="gemiddeld per jaar">
+              <div style={{ fontSize: 11, color: "#4a6a7e", marginBottom: 8 }}>Pensioen, AOW en ingevuld salaris na belasting, zonder spaargeld/woning.</div>
+              <ResponsiveContainer width="100%" height={260}>
+                <LineChart data={vergelijking.grafiek}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#2a4a5e" />
+                  <XAxis dataKey="jaar" stroke="#7a9bb0" tick={{ fontSize: 11 }} />
+                  <YAxis stroke="#7a9bb0" tick={{ fontSize: 11 }} tickFormatter={v => `€${(v / 1000).toFixed(1)}k`} />
+                  <Tooltip formatter={v => [`€ ${Number(v).toLocaleString("nl-NL")}/mnd netto`]} contentStyle={{ background: "#0f1923", border: "1px solid #2a4a5e", borderRadius: 8, fontSize: 12 }} />
+                  <Legend wrapperStyle={{ fontSize: 12 }} />
+                  {vergelijking.kolommen.map(k => <Line key={k.id} type="stepAfter" dataKey={k.id} name={k.naam} stroke={k.kleur} strokeWidth={k.id === "huidig" ? 2.5 : 1.5} strokeDasharray={k.id === "door" ? "5 3" : undefined} dot={false} />)}
+                </LineChart>
+              </ResponsiveContainer>
+            </Inklapbaar>
+          </>}
+          </>}
+          <div style={{ fontSize: 12, color: "#7a9bb0", marginTop: 4 }}>
+            💶 Extra pensioen kopen (bijv. met spaargeld)? Voeg bij <a href="#" onClick={e => { e.preventDefault(); setTab("pensioenen"); }} style={{ color: "#c9a84c" }}>Pensioenen</a> een <strong>koopsom</strong> toe; die telt dan mee in alle scenario's.
+          </div>
+          </>}
         </Section>}
         </>}
       </div>
@@ -1271,6 +1300,7 @@ function TijdlijnMoment({ moment, mi, personenGesorteerd, KLEUREN, toonNetto = f
             const pi = groep.eigenaarIdx;
             const ec = pi >= 0 ? KLEUREN[pi % KLEUREN.length] : "#7a9bb0";
             const aowItems      = groep.items.filter(x => x.type === "aow");
+            const salarisItems  = groep.items.filter(x => x.type === "salaris");       // fix-25
             const pensioenItems = groep.items.filter(x => x.type === "pensioen");
             const subtotaal     = groep.items.reduce((s, x) => s + x.bedragJr, 0);
             return (
@@ -1278,6 +1308,9 @@ function TijdlijnMoment({ moment, mi, personenGesorteerd, KLEUREN, toonNetto = f
                 <div style={{ color: ec, fontSize: 12, fontWeight: 600, marginBottom: 10, paddingBottom: 6, borderBottom: `1px solid ${ec}22` }}>
                   {pi === 0 ? "👤" : "👥"} {eigenaar}
                 </div>
+                {salarisItems.map((item, i) => (
+                  <RegelItem key={`sal${i}`} label="Salaris" sublabel="zolang je nog werkt" bedrag={item.bedragJr} netto={toonNetto ? item.nettoJr : null} kleur="#e0a07b" tag="bruto" />
+                ))}
                 {aowItems.map((item, i) => (
                   <RegelItem key={`aow${i}`} label="AOW" sublabel={item.aowVolledig ? "Sociale Verzekeringsbank · volledig opgebouwd" : `Sociale Verzekeringsbank · ${item.aowPct}% opgebouwd`} bedrag={item.bedragJr} netto={toonNetto ? item.nettoJr : null} kleur={item.aowVolledig ? "#5b9bd5" : "#e07b54"} tag="bruto" />
                 ))}
@@ -1306,7 +1339,7 @@ function TijdlijnMoment({ moment, mi, personenGesorteerd, KLEUREN, toonNetto = f
           {/* Totaalregel */}
           <div style={{ marginTop: 16, paddingTop: 12, borderTop: `1px solid ${kleur}33` }}>
             <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 6 }}>
-              <span style={{ color: "#c9a84c", fontSize: 13 }}>Totaal pensioen + AOW</span>
+              <span style={{ color: "#c9a84c", fontSize: 13 }}>Totaal {data.items.some(x => x.type === "salaris") ? "salaris + " : ""}pensioen + AOW</span>
               <span style={{ color: "#c9a84c", fontSize: 13 }}>{toonNetto ? `€ ${data.totNettoMndZonderVermogen.toLocaleString("nl-NL")} netto/mnd` : `€ ${data.totBrutoMnd.toLocaleString("nl-NL")} bruto/mnd`}</span>
             </div>
             {(data.spaargeld > 0 || data.woning > 0) && (
@@ -1431,13 +1464,13 @@ function ScenarioVergelijking({ kolommen, personenGesorteerd, onToepassen, onVer
       </table>
     </div>
       <div style={{ fontSize: 11, color: "#4a6a7e", marginTop: 8 }}>
-        Bedragen: pensioen + AOW na belasting, voor jullie samen, zonder salaris, spaargeld en woning. Verschillen (rood/groen) zijn t.o.v. doorwerken tot de AOW-leeftijd.
-        Stopt een van jullie eerder dan de ander, dan valt diens salaris in de tussentijd weg; dat rekent de app niet mee.
+        Bedragen: pensioen, AOW en (ingevuld) salaris na belasting, voor jullie samen, zonder spaargeld en woning. Verschillen (rood/groen) zijn t.o.v. doorwerken tot de AOW-leeftijd.
+        Salaris telt mee zolang iemand werkt, als het is ingevuld; anders begint de vergelijking pas als jullie allebei gestopt zijn.
       </div>
       <Inklapbaar sub kleur="#7a9bb0" standaardOpen={false} titel="❓ Hoe lees je de tabel?">
         <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12, color: "#b8c8d4", lineHeight: 1.7 }}>
           <li><strong>… stopt</strong> — wanneer iemand stopt met werken, en wanneer het pensioen ingaat.</li>
-          <li><strong>Allebei gestopt</strong> — de maand waarin de laatste van jullie stopt. Vanaf dan is er geen salaris meer.</li>
+          <li><strong>Allebei gestopt</strong> — de maand waarin de laatste van jullie stopt. Vanaf dan is er geen salaris meer. Is het salaris ingevuld, dan tellen de krapste maand en de aanvulling al vanaf het moment dat de eerste stopt.</li>
           <li><strong>Netto/mnd direct daarna</strong> — wat jullie samen per maand overhouden in die eerste maand zonder salaris.</li>
           <li><strong>Laagste netto/mnd</strong> — de krapste maand na het stoppen, en wanneer die is.</li>
           <li><strong>Netto/mnd eindsituatie</strong> — wat jullie per maand hebben als alle AOW en pensioenen zijn ingegaan. Dit bedrag blijft daarna (ongeveer) zo.</li>
@@ -1484,9 +1517,15 @@ function UitlegScenario({ k, ref_, personen, toonNetto = false }) {
         </p>
       ))}
       {eerste.stopAbs < laatste.stopAbs && (
-        <p style={{ ...zin, color: "#7a9bb0" }}>
-          Van {absNaarLabel(eerste.stopAbs)} tot {absNaarLabel(laatste.stopAbs)} werkt alleen {laatste.naam} nog. Dat salaris zit niet in de app, dus die periode telt hier niet mee.
-        </p>
+        kc.salarisBekend
+          ? <p style={zin}>
+              <strong>Terwijl {laatste.naam} nog werkt</strong> (van {absNaarLabel(eerste.stopAbs)} tot {absNaarLabel(laatste.stopAbs)}) telt het salaris van {laatste.naam} mee
+              ({euro(laatste.salarisJr)} bruto per jaar). Jullie hebben dan samen <strong>{euro(kc.nettoTussen)} netto per maand</strong>.
+            </p>
+          : <p style={{ ...zin, color: "#7a9bb0" }}>
+              Van {absNaarLabel(eerste.stopAbs)} tot {absNaarLabel(laatste.stopAbs)} werkt alleen {laatste.naam} nog. Dat salaris is niet ingevuld, dus die periode telt hier niet mee.
+              Vul het salaris in bij het blok van {laatste.naam} om het mee te nemen.
+            </p>
       )}
       <p style={zin}>
         <strong>Zodra jullie allebei gestopt zijn</strong> ({absNaarLabel(kc.beginAbs)}), hebben jullie samen <strong>{euro(kc.nettoBegin)} netto per maand</strong>.
@@ -1506,7 +1545,7 @@ function UitlegScenario({ k, ref_, personen, toonNetto = false }) {
       )}
       {kc.aanvulling > 0 && (
         <p style={zin}>
-          <strong>Spaargeld:</strong> willen jullie tussen {absNaarLabel(kc.beginAbs)} en {absNaarLabel(kc.eindAbs)} al van {euro(kc.eind)} netto per maand leven?
+          <strong>Spaargeld:</strong> willen jullie tussen {absNaarLabel(kc.vanafAbs)} en {absNaarLabel(kc.eindAbs)} al van {euro(kc.eind)} netto per maand leven?
           Dan hebben jullie daarvoor in totaal <strong style={{ color: "#e07b54" }}>ongeveer {ongeveer(kc.aanvulling)}</strong> spaargeld nodig.
         </p>
       )}
@@ -1613,7 +1652,7 @@ function ScenarioBalk({ personenGesorteerd, personen, setPersonen }) {
   const tekst = INGANG_TEKST;
   return (
     <div style={{ padding: "12px 14px 4px", background: "#1a2d3d", borderRadius: 10, border: "1px solid #2a4a5e", marginBottom: 20 }}>
-      <div style={{ color: "#7a9bb0", fontSize: 12, marginBottom: 8 }}>🎮 Stoppen met werken — schuif en zie direct het effect <span style={{ color: "#4a6a7e" }}>(meer opties en vergelijken: tabblad Simulatie)</span></div>
+      <div style={{ color: "#7a9bb0", fontSize: 12, marginBottom: 8 }}>🎮 Stoppen met werken — schuif en zie direct het effect <span style={{ color: "#4a6a7e" }}>(pensioeningang, salaris en details per persoon staan hieronder)</span></div>
       {personenGesorteerd.map((persoon, pi) => {
         const kleur = KLEUREN[pi % KLEUREN.length];
         const aowLft = persoon.aowStartLeeftijd ?? 67.25;
@@ -1649,7 +1688,7 @@ function LeeftijdSchuif({ label, persoon, waarde, min, max, onChange, kleur = "#
 }
 
 // ─── fix-7: scenario stoppen met werken ──────────────────────────────────────
-function StopScenario({ persoon, pensioenen, kleur, partnerNaam, update, titel, sub = true, producten = [], allePersonen, updateProduct, naarPensioenen, toonNetto = false, nettoFactor }) {
+function StopScenario({ persoon, pensioenen, kleur, partnerNaam, update, titel, sub = true, producten = [], allePersonen, updateProduct, naarPensioenen, toonNetto = false, nettoFactor, zonderSchuif = false }) {
   const aowLft = persoon.aowStartLeeftijd ?? 67.25;
   const stop   = persoon.pensioenLeeftijd ?? aowLft;
   const modus  = persoon.ingangModus ?? "standaard";
@@ -1698,8 +1737,21 @@ function StopScenario({ persoon, pensioenen, kleur, partnerNaam, update, titel, 
       samenvatting={nt
         ? `stopt ${lftLabel(maandenVan(stop))} · pensioen ± ${euro(totNaN)}/mnd netto${Math.round(totNaN - totRefN) !== 0 ? ` (${metTeken(totNaN - totRefN)})` : ""}`
         : `stopt ${lftLabel(maandenVan(stop))} · pensioen ${euro(totNa / 12)}/mnd bruto${Math.round(verschil) !== 0 ? ` (${metTeken(verschil / 12)})` : ""}`}>
-      <LeeftijdSchuif label="Stopt met werken op" persoon={persoon} waarde={stop} min={55} max={aowLft + MAX_UITSTEL} kleur={kleur}
-        onChange={v => update({ pensioenLeeftijd: v })} />
+      {!zonderSchuif && <LeeftijdSchuif label="Stopt met werken op" persoon={persoon} waarde={stop} min={55} max={aowLft + MAX_UITSTEL} kleur={kleur}
+        onChange={v => update({ pensioenLeeftijd: v })} />}
+      {/* fix-25: salaris zolang deze persoon werkt */}
+      <div style={{ display: "flex", gap: 10, alignItems: "flex-end", flexWrap: "wrap", marginBottom: 12 }}>
+        <div style={{ flex: "0 1 220px" }}>
+          <label style={lbl}>Salaris tot stoppen — bruto per jaar (€)</label>
+          <input type="number" min="0" step="any" value={persoon.salarisJr ?? ""} placeholder="bijv. 55000"
+            onChange={e => update({ salarisJr: e.target.value === "" ? 0 : +e.target.value })} style={inp} />
+        </div>
+        <div style={{ fontSize: 11, color: "#4a6a7e", flex: "1 1 220px", paddingBottom: 6 }}>
+          {persoon.salarisJr > 0
+            ? <>Telt mee tot {datumBijLeeftijd(persoon, stop)} (incl. vakantiegeld invullen). Met arbeidskorting; Zvw over loon betaalt de werkgever.</>
+            : <>Leeg = niet meetellen. Vul in als {persoon.naam.split(" ")[0]} doorwerkt terwijl de ander al gestopt is.</>}
+        </div>
+      </div>
 
       <label style={lbl}>Pensioen laten ingaan</label>
       <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 10 }}>
@@ -1867,7 +1919,7 @@ function PensioenRij({ p, persoon, alle, setPensioenen, kleur }) {
         <div style={{ fontSize: 12, color: "#b8c8d4", background: "#1a2d3d", borderRadius: 8, padding: "8px 12px" }}>
           Bij stoppen op {lftLabel(maandenVan(persoon.pensioenLeeftijd ?? p.startLeeftijd))}: <strong style={{ color: kleur }}>€ {Math.round(d.basis).toLocaleString("nl-NL")}/jr bruto</strong> op {lftLabel(maandenVan(p.startLeeftijd))}
           {d.ingang !== p.startLeeftijd && <> → ingang {lftLabel(maandenVan(d.ingang))}: <strong style={{ color: "#c9a84c" }}>€ {Math.round(d.bedrag).toLocaleString("nl-NL")}/jr bruto</strong></>}
-          <span style={{ color: "#4a6a7e" }}> · instellen via Mijn situatie → Scenario</span>
+          <span style={{ color: "#4a6a7e" }}> · instellen via Prognose &amp; scenario's</span>
         </div>
       )}
       <VerwijderKnop wat={p.naam} onVerwijder={() => setPensioenen(alle.filter(x => x.id !== p.id))} />

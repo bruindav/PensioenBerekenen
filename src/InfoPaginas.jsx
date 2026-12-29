@@ -2,6 +2,7 @@
 // fix-4: nieuwe pagina's Help, Privacy en Disclaimer
 // fix-5: help uitgebreid met banksparen en koopsommen
 // fix-6: verwijderen via 🗑-knop met bevestiging; blokken inklapbaar
+// fix-25: Prognose en Simulatie samengevoegd; salaris
 // fix-23: uitleg schakelaar Bruto | Netto
 // fix-21: Simulatie toont ook banksparen en koopsommen
 // fix-20: uitleg stopmoment-lijn en pensioenen die ingaan terwijl je nog werkt
@@ -65,7 +66,7 @@ export function HelpPagina({ naar }) {
       <ul style={s.ul}>
         <li><strong>Geboortejaar en -maand</strong> — de app rekent per maand, dus de maand bepaalt wanneer een uitkering start.</li>
         <li><strong>Leefsituatie</strong> — gehuwd/samenwonend of alleenstaand. Dit bepaalt de hoogte van je AOW en of je de alleenstaande-ouderenkorting krijgt.</li>
-        <li><strong>Stopt met werken</strong> — een samenvatting van wanneer je stopt en wanneer je pensioen ingaat. Aanpassen doe je op het tabblad Simulatie.</li>
+        <li><strong>Stopt met werken</strong> — een samenvatting van wanneer je stopt en wanneer je pensioen ingaat. Aanpassen doe je op het tabblad Prognose &amp; scenario's.</li>
         <li><strong>AOW</strong> — die bouw je op door in Nederland te wonen, niet door te werken. Eerder stoppen met werken verandert je AOW dus niet; je krijgt hem wel pas vanaf je AOW-leeftijd.</li>
         <li><strong>AOW vanaf leeftijd</strong> — wordt uit het overzicht gehaald (bijv. 67,25 = 67 jaar en 3 maanden).</li>
       </ul>
@@ -94,41 +95,30 @@ export function HelpPagina({ naar }) {
         in de berekening).
       </p>
 
-      <h2 style={s.h2}>6. Simulatie: wanneer stoppen we?</h2>
-      <p>Hier speel je met <strong>wanneer ieder van jullie stopt met werken</strong>. Alles wat je instelt werkt direct door in de Prognose.</p>
+      <h2 style={s.h2}>6. Prognose &amp; scenario's</h2>
+      <p>Hier zie je wat jullie per maand overhouden en speel je met <strong>wanneer ieder van jullie stopt met werken</strong>. Alles rekent direct mee.</p>
       <ul style={s.ul}>
-        <li><strong>Stopt met werken op</strong> — schuif per maand. Je pensioenopbouw loopt door tot die leeftijd.</li>
-        <li><strong>Pensioen laten ingaan</strong> — op de standaardleeftijd, direct bij stoppen of op een eigen leeftijd (vanaf 60). Eerder ingaan geeft levenslang een lager pensioen, later een hoger.</li>
-        <li><strong>Hoog-laag</strong> — tot je AOW-leeftijd een hoger pensioen, daarna 75% daarvan.</li>
-        <li>Per persoon zie je het verschil met doorwerken tot de AOW-leeftijd, hoe lang je zonder AOW of zonder enig inkomen zit, en of het partnerpensioen daalt.</li>
-        <li><strong>⚖️ Vergelijken</strong> — bewaar een instelling onder een naam en zet varianten naast elkaar, altijd met "doorwerken tot AOW" als vergelijking.
-          Je ziet onder meer het netto inkomen per maand zodra jullie allebei gestopt zijn, de laagste maand, het netto inkomen als alles is ingegaan,
-          en hoeveel spaargeld nodig is om tot dan al op dat niveau te leven. Met <em>Toepassen</em> zet je een bewaarde variant weer actief.</li>
-        <li><strong>📖 Uitleg per plan</strong> — bij elk plan staat in gewone woorden wat het betekent: wanneer jullie stoppen, hoe lang iemand zonder inkomen zit,
-          wat jullie per maand overhouden en hoeveel spaargeld nodig is. Onder de tabel staat bij "Hoe lees je de tabel?" wat elke regel betekent.</li>
-        <li><strong>🏦 Banksparen &amp; koopsommen</strong> — per persoon zie je ook je bankspaar-, beleggings- en koopsomproducten: wanneer ze uitkeren, hoeveel per jaar,
-          en het verschil met doorwerken. Met <em>Laat ingaan bij stoppen</em> schuift de uitkering mee met je stopleeftijd. Ze tellen mee in de vergelijking;
-          de "eindsituatie" is pas als ook tijdelijke uitkeringen zoals banksparen zijn gestopt.</li>
-        <li><strong>📈 Grafiek</strong> — netto per maand per scenario door de jaren heen.</li>
+        <li><strong>🎮 Stoppen met werken</strong> — schuif per persoon de leeftijd (per maand). Je pensioenopbouw loopt door tot die leeftijd.</li>
+        <li><strong>⚙️ Per persoon</strong> — kies wanneer het pensioen ingaat (standaardleeftijd, bij stoppen, of een eigen leeftijd vanaf 60) en hoog-laag
+          (tot je AOW-leeftijd een hoger pensioen, daarna 75%). Je ziet per regeling het verschil met doorwerken tot de AOW-leeftijd, hoe lang je zonder AOW of
+          zonder enig inkomen zit, of het partnerpensioen daalt, en je banksparen en koopsommen.</li>
+        <li><strong>💼 Salaris</strong> — vul per persoon het bruto jaarsalaris in (inclusief vakantiegeld). Dat telt mee zolang die persoon werkt, ook als de ander al gestopt is.
+          Over salaris rekent de app met arbeidskorting; de Zvw-bijdrage over loon betaalt de werkgever. Leeg = niet meetellen.</li>
+        <li><strong>⚠ Pensioen gaat in terwijl je nog werkt</strong> — met <em>Laat ingaan bij stoppen</em> verschuif je zo'n pensioen naar je stopdatum;
+          het wordt dan levenslang wat hoger (schatting). Met <em>Terug naar polisleeftijd</em> zet je het terug.</li>
+        <li><strong>📋 Tijdlijn</strong> — alle inkomensmomenten onder elkaar, met 🏁 wanneer iemand stopt; klap een moment open voor de details per persoon.</li>
+        <li><strong>📈 Grafiek &amp; tabel</strong> — het inkomen per jaar over 30 jaar.</li>
+        <li><strong>⚖️ Vergelijken</strong> — bewaar je instelling als plan en zet plannen naast elkaar, altijd met "doorwerken tot AOW" als vergelijking:
+          netto per maand, de krapste maand, de eindsituatie en hoeveel spaargeld nodig is. Bij elk plan staat een uitleg in gewone woorden.
+          Met <em>Toepassen</em> zet je een bewaard plan weer actief.</li>
       </ul>
-      <p>Salaris zit niet in de app. Stopt een van jullie eerder dan de ander, dan valt dat salaris in de tussentijd weg zonder dat de app dat meerekent.
-        Extra pensioen kopen? Voeg bij Pensioenen een koopsom toe; die telt mee in alle scenario's.</p>
-
-      <h2 style={s.h2}>7. Prognose</h2>
-      <ul style={s.ul}>
-        <li><strong>📋 Tijdlijn</strong> — alle inkomensmomenten onder elkaar; klap een moment open voor de details per persoon.</li>
-        <li><strong>📈 Grafiek &amp; tabel</strong> — bruto, netto en AOW per jaar over 30 jaar.</li>
-        <li><strong>🏁 Stopt met werken</strong> — in de tijdlijn en de grafiek zie je per persoon wanneer die stopt met werken.</li>
-        <li><strong>⚠ Pensioen gaat in terwijl je nog werkt</strong> — de app toont welke pensioenen ingaan vóór je stopt. Met <em>Laat ingaan bij stoppen</em>
-          verschuif je zo'n pensioen naar je stopdatum; het wordt dan levenslang wat hoger (schatting). Hetzelfde kan per pensioen bij Pensioenen,
-          en met <em>Terug naar polisleeftijd</em> zet je het weer terug.</li>
-      </ul>
+      <p>Extra pensioen kopen? Voeg bij Pensioenen een koopsom toe; die telt mee in alle plannen.</p>
 
       <h2 style={s.h2}>Bruto of netto tonen</h2>
       <p>
         Met de schakelaar <strong>Bruto | Netto</strong> bovenaan kies je hoe de bedragen getoond worden. Bij <strong>Netto</strong> zie je
         per pensioen, AOW en product wat je er per maand netto aan overhoudt, en bovenaan wat jullie samen <strong>netto per maand te besteden</strong> hebben.
-        Dat geldt voor Mijn situatie, de Prognose (tijdlijn, grafiek en tabel) en de Simulatie. Je keuze wordt in je browser onthouden.
+        Dat geldt voor Mijn situatie, Prognose &amp; scenario's (tijdlijn, grafiek, tabel en vergelijken). Je keuze wordt in je browser onthouden.
       </p>
       <p>
         Belasting wordt over je hele inkomen samen berekend, niet per pensioen. Daarom krijgt elk onderdeel hetzelfde netto-percentage als
