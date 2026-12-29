@@ -2,6 +2,7 @@
 // fix-4: nieuwe pagina's Help, Privacy en Disclaimer
 // fix-5: help uitgebreid met banksparen en koopsommen
 // fix-6: verwijderen via 🗑-knop met bevestiging; blokken inklapbaar
+// fix-23: uitleg schakelaar Bruto | Netto
 // fix-21: Simulatie toont ook banksparen en koopsommen
 // fix-20: uitleg stopmoment-lijn en pensioenen die ingaan terwijl je nog werkt
 // fix-10: vergelijking met uitleg in gewone woorden
@@ -122,6 +123,18 @@ export function HelpPagina({ naar }) {
           verschuif je zo'n pensioen naar je stopdatum; het wordt dan levenslang wat hoger (schatting). Hetzelfde kan per pensioen bij Pensioenen,
           en met <em>Terug naar polisleeftijd</em> zet je het weer terug.</li>
       </ul>
+
+      <h2 style={s.h2}>Bruto of netto tonen</h2>
+      <p>
+        Met de schakelaar <strong>Bruto | Netto</strong> bovenaan kies je hoe de bedragen getoond worden. Bij <strong>Netto</strong> zie je
+        per pensioen, AOW en product wat je er per maand netto aan overhoudt, en bovenaan wat jullie samen <strong>netto per maand te besteden</strong> hebben.
+        Dat geldt voor Mijn situatie, de Prognose (tijdlijn, grafiek en tabel) en de Simulatie. Je keuze wordt in je browser onthouden.
+      </p>
+      <p>
+        Belasting wordt over je hele inkomen samen berekend, niet per pensioen. Daarom krijgt elk onderdeel hetzelfde netto-percentage als
+        het totale inkomen van die persoon in die maand. De onderdelen tellen zo op tot het netto totaal; per onderdeel is het een schatting.
+        Gegevens uit je pensioenoverzicht (op het tabblad Pensioenen) blijven bruto, net als in het overzicht zelf.
+      </p>
 
       <h2 style={s.h2}>Hoe wordt netto berekend?</h2>
       <ol style={s.ul}>
