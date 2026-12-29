@@ -1,4 +1,5 @@
 // PENSIOEN PLANNER - src/App.jsx
+// fix-24: tabellen in Simulatie (pensioenen en banksparen) met dezelfde vaste kolombreedtes, zodat de kolommen onder elkaar staan
 // fix-23: schakelaar Bruto | Netto (header, onthouden in de browser). Bij netto staan pensioenen, AOW en producten
 //         als netto per maand: elk onderdeel krijgt het netto-percentage van het totale inkomen van die persoon
 //         in die maand (schatting). Geldt voor Mijn situatie, Prognose (tijdlijn, grafiek, tabel) en Simulatie.
@@ -66,7 +67,7 @@ import { HelpPagina, PrivacyPagina, DisclaimerPagina } from "./InfoPaginas.jsx";
 import { maakDemoData } from "./DemoData.js";
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, ReferenceLine } from "recharts";
 
-const FIX_NR = "fix-23";
+const FIX_NR = "fix-24";
 
 // ─── IndexedDB ────────────────────────────────────────────────────────────────
 const DB_NAME = "pensioenPlanner";
@@ -1718,7 +1719,7 @@ function StopScenario({ persoon, pensioenen, kleur, partnerNaam, update, titel, 
 
       {rijen.length > 0 && (
         <div style={{ overflowX: "auto" }}>
-          <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
+          <table style={SCEN_TABEL}>{SCEN_KOLOMMEN}
             <thead><tr>
               <th style={{ ...thK, textAlign: "left" }}>Regeling</th>
               <th style={thK}>Ingang</th>
@@ -1753,7 +1754,7 @@ function StopScenario({ persoon, pensioenen, kleur, partnerNaam, update, titel, 
         <div style={{ marginTop: 14 }}>
           <div style={{ color: "#7a9bb0", fontSize: 12, fontWeight: 600, marginBottom: 6 }}>🏦 Banksparen, beleggingsrechten & koopsommen</div>
           <div style={{ overflowX: "auto" }}>
-            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
+            <table style={SCEN_TABEL}>{SCEN_KOLOMMEN}
               <thead><tr>
                 <th style={{ ...thK, textAlign: "left" }}>Product</th>
                 <th style={thK}>Periode</th>
@@ -1986,7 +1987,10 @@ function KPI({ label, value, kleur }) {
 const inp = { width: "100%", padding: "7px 10px", background: "#111d26", border: "1px solid #2a4a5e", borderRadius: 7, color: "#e8dcc8", fontSize: 13, boxSizing: "border-box" };
 const lbl = { display: "block", fontSize: 11, color: "#7a9bb0", marginBottom: 4 };
 const cel = { padding: "7px 10px", textAlign: "right", color: "#a0b8c8" };
-const celK = { padding: "6px 5px", textAlign: "right", color: "#a0b8c8", verticalAlign: "top" };   // fix-7: compact (mobiel)
-const thK  = { padding: "6px 5px", textAlign: "right", color: "#c9a84c", borderBottom: "1px solid #2a4a5e", fontSize: 11, verticalAlign: "bottom" };
+const celK = { padding: "6px 5px", textAlign: "right", color: "#a0b8c8", verticalAlign: "top", fontVariantNumeric: "tabular-nums" };   // fix-7: compact (mobiel); fix-24: cijfers even breed
+// fix-24: beide scenario-tabellen dezelfde vaste kolommen (naam | ingang/periode | doorwerken | scenario)
+const SCEN_TABEL = { width: "100%", borderCollapse: "collapse", fontSize: 12, tableLayout: "fixed", overflowWrap: "anywhere" };
+const SCEN_KOLOMMEN = <colgroup><col style={{ width: "34%" }} /><col style={{ width: "18%" }} /><col style={{ width: "24%" }} /><col style={{ width: "24%" }} /></colgroup>;
+const thK  = { padding: "6px 5px", textAlign: "right", color: "#c9a84c", borderBottom: "1px solid #2a4a5e", fontSize: 11, verticalAlign: "bottom", overflowWrap: "normal" };   // fix-24: koppen niet midden in een woord afbreken
 const th  = { padding: "8px 10px", textAlign: "right", color: "#c9a84c", borderBottom: "1px solid #2a4a5e", whiteSpace: "nowrap" };
 const btn = (color) => ({ background: `${color}22`, border: `1px solid ${color}44`, color, padding: "6px 12px", borderRadius: 6, cursor: "pointer", fontSize: 12, fontWeight: 600 });
