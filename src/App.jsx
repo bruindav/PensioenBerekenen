@@ -1,4 +1,7 @@
 // PENSIOEN PLANNER - src/App.jsx
+// fix-21: Simulatie neemt ook banksparen/beleggingsrechten en koopsommen mee: eigen tabel per persoon
+//         (doorwerken vs scenario, start/eind, "laat ingaan bij stoppen"), regel in de vergelijking en in de uitleg;
+//         eindsituatie = alles ingegaan én tijdelijke uitkeringen (zoals banksparen) gestopt
 // fix-20: Prognose toont per persoon wanneer die stopt met werken (lijn in tijdlijn en grafiek) en waarschuwt
 //         voor pensioenen die ingaan terwijl iemand nog werkt; per pensioen "laat ingaan bij stoppen" (p.ingangBijStoppen)
 // fix-19: banksparen/koopsom: uitkering kan ingaan "zodra [persoon] stopt met werken" (volgt de stopleeftijd in
@@ -59,7 +62,7 @@ import { HelpPagina, PrivacyPagina, DisclaimerPagina } from "./InfoPaginas.jsx";
 import { maakDemoData } from "./DemoData.js";
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, ReferenceLine } from "recharts";
 
-const FIX_NR = "fix-20";
+const FIX_NR = "fix-21";
 
 // ─── IndexedDB ────────────────────────────────────────────────────────────────
 const DB_NAME = "pensioenPlanner";
@@ -654,7 +657,8 @@ export default function PensioenApp() {
 
   // ─── fix-9: kerncijfers van een scenario ──────────────────────────────────────
   // Het salaris zit niet in de app; daarom kijken we vanaf het moment dat jullie
-  // ALLEBEI gestopt zijn tot de eindsituatie (alle AOW en pensioenen ingegaan).
+  // ALLEBEI gestopt zijn tot de eindsituatie (alle AOW en pensioenen ingegaan,
+  // fix-21: en tijdelijke uitkeringen zoals banksparen weer gestopt).
   function kerncijfers(pers) {
     if (pers.length === 0) return null;
     const stopAbs = pers.map(p => gebAbs(p) + maandenVan(p.pensioenLeeftijd ?? p.aowStartLeeftijd ?? 67.25));
@@ -662,10 +666,20 @@ export default function PensioenApp() {
     let eindAbs = beginAbs;
     pers.forEach(p => {
       eindAbs = Math.max(eindAbs, gebAbs(p) + maandenVan(p.aowStartLeeftijd ?? 67.25));
-      pensioenen.filter(x => x.eigenaarId === p.id).forEach(x =>
-        eindAbs = Math.max(eindAbs, gebAbs(p) + maandenVan(isProduct(x) ? productStart(x, p, pers) : ingangLeeftijd(x, p))));
+      pensioenen.filter(x => x.eigenaarId === p.id).forEach(x => {
+        eindAbs = Math.max(eindAbs, gebAbs(p) + maandenVan(isProduct(x) ? productStart(x, p, pers) : ingangLeeftijd(x, p)));
+        // fix-21: tijdelijke uitkering (banksparen, tijdelijk pensioen) telt niet mee in de vaste eindsituatie
+        const tot = isProduct(x) ? productUitkering(x, p, pers).totLeeftijd : x.totLeeftijd;
+        if (tot != null) eindAbs = Math.max(eindAbs, gebAbs(p) + maandenVan(tot));
+      });
     });
     eindAbs = Math.min(eindAbs, beginAbs + 20 * 12);
+    // fix-21: banksparen / koopsommen in dit scenario
+    const producten = pers.flatMap(p => pensioenen.filter(x => x.eigenaarId === p.id && isProduct(x)).map(x => {
+      const pu = productUitkering(x, p, pers);
+      return { id: x.id, naam: x.naam, eigenaar: p.naam.split(" ")[0], bedragJr: pu.bedragJr, kapitaal: pu.kapitaal,
+        startAbs: gebAbs(p) + maandenVan(pu.start), eindAbs: pu.totLeeftijd != null ? gebAbs(p) + maandenVan(pu.totLeeftijd) : null };
+    })).filter(x => x.bedragJr > 0);
     const netto = (abs) => berekenMaand(abs, pers).totNettoMndZonderVermogen;
     const eind = netto(eindAbs);
     let laagste = eind, laagsteAbs = eindAbs, aanvulling = 0;
@@ -689,7 +703,7 @@ export default function PensioenApp() {
         laatsteLft: pensIngang.length ? Math.max(...pensIngang) : null, laatsteAbs: pensIngang.length ? gebAbs(p) + maandenVan(Math.max(...pensIngang)) : null,
         hoogLaag: !!p.hoogLaag };
     });
-    return { stopAbs, beginAbs, eindAbs, nettoBegin: netto(beginAbs), laagste, laagsteAbs, eind, aanvulling: Math.round(aanvulling), pensioenJr, info };
+    return { stopAbs, beginAbs, eindAbs, nettoBegin: netto(beginAbs), laagste, laagsteAbs, eind, aanvulling: Math.round(aanvulling), pensioenJr, info, producten };
   }
   const SCEN_VELDEN = ["pensioenLeeftijd", "ingangModus", "ingangLeeftijd", "hoogLaag"];
   const metInstellingen = (inst) => personen.map(p => ({ ...p, ...(inst?.[p.id] ?? {}) }));
@@ -1003,6 +1017,9 @@ export default function PensioenApp() {
             <StopScenario key={persoon.id} sub={false} persoon={persoon} kleur={KLEUREN[pi % KLEUREN.length]}
               titel={<>{pi === 0 ? "👤" : "👥"} {persoon.naam}</>}
               pensioenen={pensioenen.filter(p => p.eigenaarId === persoon.id && !isProduct(p))}
+              producten={pensioenen.filter(p => p.eigenaarId === persoon.id && isProduct(p))} allePersonen={personen}
+              updateProduct={(id, velden) => setPensioenen(pensioenen.map(x => x.id === id ? { ...x, ...velden } : x))}
+              naarPensioenen={() => setTab("pensioenen")}
               partnerNaam={personen.find(p => p.id !== persoon.id)?.naam?.split(" ")[0]}
               update={(velden) => setPersonen(personen.map(p => p.id === persoon.id ? { ...p, ...velden } : p))} />
           ))}
@@ -1297,8 +1314,10 @@ function ScenarioVergelijking({ kolommen, personenGesorteerd, onToepassen, onVer
     { label: "Allebei gestopt", cel: (k) => absNaarLabel(k.kc.beginAbs) },
     { label: "Netto/mnd direct daarna", cel: (k) => <>{euro(k.kc.nettoBegin)}{k.id !== "door" && delta(k.kc.nettoBegin, ref.nettoBegin)}</> },
     { label: "Laagste netto/mnd", cel: (k) => <>{euro(k.kc.laagste)}<div style={{ fontSize: 10, color: "#4a6a7e" }}>{absNaarLabel(k.kc.laagsteAbs)}</div></> },
-    { label: "Netto/mnd eindsituatie", sub: "alle AOW en pensioenen ingegaan", cel: (k) => <>{euro(k.kc.eind)}<div style={{ fontSize: 10, color: "#4a6a7e" }}>vanaf {absNaarLabel(k.kc.eindAbs)}</div>{k.id !== "door" && delta(k.kc.eind, ref.eind)}</> },
+    { label: "Netto/mnd eindsituatie", sub: "alles ingegaan, tijdelijke uitkeringen gestopt", cel: (k) => <>{euro(k.kc.eind)}<div style={{ fontSize: 10, color: "#4a6a7e" }}>vanaf {absNaarLabel(k.kc.eindAbs)}</div>{k.id !== "door" && delta(k.kc.eind, ref.eind)}</> },
     { label: "Aanvulling nodig", sub: "om tot de eindsituatie al op dat niveau te leven", cel: (k) => <span style={{ color: k.kc.aanvulling > 0 ? "#e07b54" : undefined }}>{euro(k.kc.aanvulling)}</span> },
+    { label: "Banksparen & koopsom", sub: "bruto per jaar en periode", cel: (k) => k.kc.producten.length === 0 ? <span style={{ color: "#4a6a7e" }}>—</span>
+        : <>{k.kc.producten.map(x => <div key={x.id} style={{ marginBottom: 2 }}>€ {Math.round(x.bedragJr).toLocaleString("nl-NL")}<div style={{ fontSize: 10, color: "#4a6a7e" }}>{x.eigenaar} · {absNaarLabel(x.startAbs)}–{x.eindAbs != null ? absNaarLabel(x.eindAbs) : "levenslang"}</div></div>)}</> },
     { label: "Levenslang pensioen", sub: "bruto per jaar, vanaf AOW", cel: (k) => <>{euro(k.kc.pensioenJr)}{k.id !== "door" && delta(k.kc.pensioenJr, ref.pensioenJr)}</> },
   ];
   const volgorde = (k) => personenGesorteerd.map(p => k.kc.info.find(x => x.id === p.id)).filter(Boolean);
@@ -1372,7 +1391,8 @@ function UitlegScenario({ k, ref_, personen }) {
     : maandenVan(p.laatsteLft) > maandenVan(p.ingangLft)
       ? <>Het eerste pensioen van {p.naam} gaat in op {lftLabel(maandenVan(p.ingangLft))} ({absNaarLabel(p.ingangAbs)}), het laatste op {lftLabel(maandenVan(p.laatsteLft))} ({absNaarLabel(p.laatsteAbs)}).</>
       : <>Het pensioen van {p.naam} gaat in op {lftLabel(maandenVan(p.ingangLft))} ({absNaarLabel(p.ingangAbs)}).</>;
-  const zelfde = Math.round(kc.eind) === Math.round(rk.eind) && kc.beginAbs === rk.beginAbs && Math.round(kc.pensioenJr) === Math.round(rk.pensioenJr);
+  const prodSleutel = (c) => c.producten.map(x => `${x.id}:${Math.round(x.bedragJr)}:${x.startAbs}`).join("|");
+  const zelfde = Math.round(kc.eind) === Math.round(rk.eind) && kc.beginAbs === rk.beginAbs && Math.round(kc.pensioenJr) === Math.round(rk.pensioenJr) && prodSleutel(kc) === prodSleutel(rk);
   if (zelfde) return <div style={{ fontSize: 13, color: "#b8c8d4" }}>Dit plan is hetzelfde als doorwerken tot de AOW-leeftijd. Vanaf {absNaarLabel(kc.eindAbs)} is alles ingegaan en hebben jullie samen <strong>{euro(kc.eind)} netto per maand</strong>.</div>;
 
   const verschil = Math.round(kc.eind - rk.eind);
@@ -1401,10 +1421,17 @@ function UitlegScenario({ k, ref_, personen }) {
         {kc.laagste < kc.nettoBegin - 1 && <> Het krapst is het in {absNaarLabel(kc.laagsteAbs)}: {euro(kc.laagste)} per maand.</>}
       </p>
       <p style={zin}>
-        <strong>Vanaf {absNaarLabel(kc.eindAbs)} is alles ingegaan</strong> (AOW en alle pensioenen). Dan hebben jullie <strong>{euro(kc.eind)} netto per maand</strong>.{" "}
+        <strong>Vanaf {absNaarLabel(kc.eindAbs)} is alles ingegaan</strong> (AOW en alle pensioenen){kc.producten.some(x => x.eindAbs != null) ? <> en zijn tijdelijke uitkeringen zoals banksparen gestopt</> : null}. Dan hebben jullie <strong>{euro(kc.eind)} netto per maand</strong>.{" "}
         {verschil === 0 ? <>Dat is evenveel als bij doorwerken tot de AOW-leeftijd.</>
           : <>Dat is <strong style={{ color: verschil < 0 ? "#e07b54" : "#4caf8a" }}>{euro(Math.abs(verschil))} {verschil < 0 ? "minder" : "meer"}</strong> dan bij doorwerken tot de AOW-leeftijd ({euro(rk.eind)}), en dat verschil blijft de rest van jullie leven.</>}
       </p>
+      {kc.producten.length > 0 && (
+        <p style={zin}>
+          <strong>Banksparen & koopsom:</strong>{" "}
+          {kc.producten.map((x, i) => <span key={x.id}>{i > 0 && " "}{x.naam} van {x.eigenaar} keert <strong>{euro(x.bedragJr)} per jaar</strong> bruto uit ({euro(x.bedragJr / 12)} per maand), {x.eindAbs != null ? <>van {absNaarLabel(x.startAbs)} tot {absNaarLabel(x.eindAbs)}</> : <>levenslang vanaf {absNaarLabel(x.startAbs)}</>}.</span>)}
+          {" "}Dit zit al in de bedragen hierboven.
+        </p>
+      )}
       {kc.aanvulling > 0 && (
         <p style={zin}>
           <strong>Spaargeld:</strong> willen jullie tussen {absNaarLabel(kc.beginAbs)} en {absNaarLabel(kc.eindAbs)} al van {euro(kc.eind)} per maand leven?
@@ -1532,7 +1559,7 @@ function LeeftijdSchuif({ label, persoon, waarde, min, max, onChange, kleur = "#
 }
 
 // ─── fix-7: scenario stoppen met werken ──────────────────────────────────────
-function StopScenario({ persoon, pensioenen, kleur, partnerNaam, update, titel, sub = true }) {
+function StopScenario({ persoon, pensioenen, kleur, partnerNaam, update, titel, sub = true, producten = [], allePersonen, updateProduct, naarPensioenen }) {
   const aowLft = persoon.aowStartLeeftijd ?? 67.25;
   const stop   = persoon.pensioenLeeftijd ?? aowLft;
   const modus  = persoon.ingangModus ?? "standaard";
@@ -1551,7 +1578,11 @@ function StopScenario({ persoon, pensioenen, kleur, partnerNaam, update, titel, 
   // fix-9: hoog-laag uitzetten als het niet (meer) kan, zodat samenvattingen kloppen
   useEffect(() => { if (persoon.hoogLaag && !kanHoogLaag) update({ hoogLaag: false }); }, [persoon.hoogLaag, kanHoogLaag]);
 
-  const eersteIngang = rijen.length ? Math.min(...rijen.map(r => r.nu.ingang)) : aowLft;
+  // fix-21: banksparen / koopsommen, nu en bij doorwerken (alle personen tot AOW)
+  const pers    = allePersonen ?? [persoon];
+  const refPers = pers.map(doorwerkScenario);
+  const prodRijen = producten.map(p => ({ p, nu: productUitkering(p, persoon, pers), basis: productUitkering(p, ref, refPers) }));
+  const eersteIngang = Math.min(aowLft, ...rijen.map(r => r.nu.ingang), ...prodRijen.filter(r => r.nu.bedragJr > 0).map(r => r.nu.start));
   const mndZonderAow = Math.max(0, maandenVan(aowLft) - maandenVan(stop));
   const mndZonderIets = Math.max(0, maandenVan(Math.min(eersteIngang, aowLft)) - maandenVan(stop));
   const zonderOpbouwData = pensioenen.some(p => p.teBereiken == null);
@@ -1611,6 +1642,56 @@ function StopScenario({ persoon, pensioenen, kleur, partnerNaam, update, titel, 
               )}
             </tbody>
           </table>
+        </div>
+      )}
+      {/* fix-21: banksparen, beleggingsrechten en koopsommen */}
+      {prodRijen.length > 0 && (
+        <div style={{ marginTop: 14 }}>
+          <div style={{ color: "#7a9bb0", fontSize: 12, fontWeight: 600, marginBottom: 6 }}>🏦 Banksparen, beleggingsrechten & koopsommen</div>
+          <div style={{ overflowX: "auto" }}>
+            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
+              <thead><tr>
+                <th style={{ ...thK, textAlign: "left" }}>Product</th>
+                <th style={thK}>Periode</th>
+                <th style={thK}>Doorwerken<br />€/jr</th>
+                <th style={thK}>Scenario<br />€/jr</th>
+              </tr></thead>
+              <tbody>
+                {prodRijen.map(({ p, nu, basis }) => {
+                  const volgt = p.startBij === persoon.id;
+                  const naamBron = p.startBij && !volgt ? pers.find(x => x.id === p.startBij)?.naam?.split(" ")[0] : null;
+                  return (
+                    <tr key={p.id} style={{ borderBottom: "1px solid #2a4a5e33" }}>
+                      <td style={{ ...celK, textAlign: "left", color: "#e8dcc8" }}>
+                        {p.type === "bankspaar" ? "🏦" : "💶"} {p.naam}
+                        {p.type === "bankspaar" && nu.kapitaal > 0 && <div style={{ fontSize: 10, color: "#4a6a7e" }}>kapitaal € {Math.round(nu.kapitaal).toLocaleString("nl-NL")}</div>}
+                        <div style={{ fontSize: 10, color: "#4a6a7e" }}>{volgt ? "gaat in bij stoppen" : naamBron ? `gaat in als ${naamBron} stopt` : "vaste startleeftijd"}</div>
+                      </td>
+                      <td style={celK}>
+                        {lftLabel(maandenVan(nu.start))}{nu.totLeeftijd != null ? `–${lftLabel(maandenVan(nu.totLeeftijd))}` : "+"}
+                        <div style={{ fontSize: 10, color: "#4a6a7e" }}>{datumBijLeeftijd(persoon, nu.start)}{nu.totLeeftijd != null ? `–${datumBijLeeftijd(persoon, nu.totLeeftijd)}` : " · levenslang"}</div>
+                      </td>
+                      <td style={celK}>{euro(basis.bedragJr).slice(2)}</td>
+                      <td style={{ ...celK, color: kleur }}>{euro(nu.bedragJr).slice(2)}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          {prodRijen.filter(r => r.p.startBij !== persoon.id && maandenVan(r.nu.start) !== maandenVan(stop)).map(({ p, nu }) => (
+            <div key={p.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 12, color: "#b8c8d4", marginTop: 6 }}>
+              <span>{p.naam} start op {lftLabel(maandenVan(nu.start))}{maandenVan(nu.start) < maandenVan(stop) ? <span style={{ color: "#e0a07b" }}> — terwijl je nog werkt</span> : <span style={{ color: "#7a9bb0" }}> — {duur(maandenVan(nu.start) - maandenVan(stop))} na het stoppen</span>}</span>
+              {updateProduct && <button onClick={() => updateProduct(p.id, { startBij: persoon.id })} style={btn(kleur)}>Laat ingaan bij stoppen</button>}
+            </div>
+          ))}
+          {prodRijen.filter(r => r.p.startBij === persoon.id).length > 0 && updateProduct && (
+            <div style={{ fontSize: 11, color: "#4a6a7e", marginTop: 6 }}>
+              Producten die "bij stoppen" ingaan schuiven mee met de schuifregelaar.
+              {prodRijen.filter(r => r.p.startBij === persoon.id).map(({ p }) => <button key={p.id} onClick={() => updateProduct(p.id, { startBij: null })} style={{ ...btn("#7a9bb0"), padding: "2px 8px", fontSize: 11, marginLeft: 6 }}>↩ {p.naam}: vaste leeftijd</button>)}
+            </div>
+          )}
+          {naarPensioenen && <div style={{ fontSize: 11, color: "#4a6a7e", marginTop: 4 }}>Bedragen, rente en looptijd pas je aan bij <a href="#" onClick={e => { e.preventDefault(); naarPensioenen(); }} style={{ color: "#c9a84c" }}>Pensioenen</a>. Dit telt als bruto inkomen (box 1).</div>}
         </div>
       )}
       {levenslang.length > 0 && Math.round(verschil) !== 0 && (

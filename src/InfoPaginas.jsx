@@ -2,6 +2,7 @@
 // fix-4: nieuwe pagina's Help, Privacy en Disclaimer
 // fix-5: help uitgebreid met banksparen en koopsommen
 // fix-6: verwijderen via 🗑-knop met bevestiging; blokken inklapbaar
+// fix-21: Simulatie toont ook banksparen en koopsommen
 // fix-20: uitleg stopmoment-lijn en pensioenen die ingaan terwijl je nog werkt
 // fix-10: vergelijking met uitleg in gewone woorden
 // fix-9: Simulatie = scenario's stoppen met werken bewaren en vergelijken
@@ -104,6 +105,9 @@ export function HelpPagina({ naar }) {
           en hoeveel spaargeld nodig is om tot dan al op dat niveau te leven. Met <em>Toepassen</em> zet je een bewaarde variant weer actief.</li>
         <li><strong>📖 Uitleg per plan</strong> — bij elk plan staat in gewone woorden wat het betekent: wanneer jullie stoppen, hoe lang iemand zonder inkomen zit,
           wat jullie per maand overhouden en hoeveel spaargeld nodig is. Onder de tabel staat bij "Hoe lees je de tabel?" wat elke regel betekent.</li>
+        <li><strong>🏦 Banksparen &amp; koopsommen</strong> — per persoon zie je ook je bankspaar-, beleggings- en koopsomproducten: wanneer ze uitkeren, hoeveel per jaar,
+          en het verschil met doorwerken. Met <em>Laat ingaan bij stoppen</em> schuift de uitkering mee met je stopleeftijd. Ze tellen mee in de vergelijking;
+          de "eindsituatie" is pas als ook tijdelijke uitkeringen zoals banksparen zijn gestopt.</li>
         <li><strong>📈 Grafiek</strong> — netto per maand per scenario door de jaren heen.</li>
       </ul>
       <p>Salaris zit niet in de app. Stopt een van jullie eerder dan de ander, dan valt dat salaris in de tussentijd weg zonder dat de app dat meerekent.
